@@ -5,6 +5,7 @@ steps:
   # Build the container image
   - name: 'gcr.io/cloud-builders/docker'
     args: ['build', '-t', 'gcr.io/$PROJECT_ID/research-agent-ui:$COMMIT_SHA', '.']
+    dir: 'research-agent-frontend'
 
   # Push the container image to Container Registry
   - name: 'gcr.io/cloud-builders/docker'
@@ -29,8 +30,7 @@ steps:
       - '--timeout'
       - '60'
       - '--set-env-vars'
-      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=https://research-agent-${PROJECT_NUMBER}.us-central1.run.app'
-      # Note: JWT_SECRET should be set manually in Cloud Run or use Secret Manager
+      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=https://research-agent-950187173455.us-central1.run.app,JWT_SECRET=super-secret-jwt-key-for-research-agent-2026'
 
 images:
   - 'gcr.io/$PROJECT_ID/research-agent-ui:$COMMIT_SHA'
