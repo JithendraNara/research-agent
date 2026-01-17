@@ -7,24 +7,55 @@ interface UserInfo {
   username: string
   email: string
   isAdmin?: boolean
+  keyCount?: number
+}
+
+interface Perspective {
+  perspective: string
+  icon: string
+  focus: string
+  result: string
+  success: boolean
+}
+
+interface ResearchResult {
+  result?: string
+  summary?: string
+  perspectives?: Perspective[]
+  mode: string
+  keysUsed?: number
+  total_api_calls?: number
 }
 
 export default function Dashboard() {
   const [topic, setTopic] = useState('')
-  const [result, setResult] = useState('')
+  const [result, setResult] = useState<ResearchResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [user, setUser] = useState<UserInfo | null>(null)
-  const [history, setHistory] = useState<Array<{topic: string, result: string, timestamp: string}>>([])
+  const [history, setHistory] = useState<Array<{topic: string, result: string, mode: string, timestamp: string}>>([])
   const [copied, setCopied] = useState(false)
+  const [researchMode, setResearchMode] = useState<'standard' | 'multi-agent'>('standard')
+  const [keyCount, setKeyCount] = useState(1)
   const router = useRouter()
 
   useEffect(() => {
-    fetch('/api/auth/check').then(async res => {
-      if (!res.ok) { router.push('/'); return }
-      const data = await res.json()
-      setUser({ username: data.username, email: data.email, isAdmin: data.username === 'admin' })
-      const saved = localStorage.getItem(`history_${data.username}`)
+    Promise.all([
+      fetch('/api/auth/check'),
+      fetch('/api/auth/keys'),
+    ]).then(async ([authRes, keysRes]) => {
+      if (!authRes.ok) { router.push('/'); return }
+      const authData = await authRes.json()
+      const keysData = keysRes.ok ? await keysRes.json() : { keyCount: 1 }
+      
+      setUser({ 
+        username: authData.username, 
+        email: authData.email, 
+        isAdmin: authData.username === 'admin' 
+      })
+      setKeyCount(keysData.keyCount || 1)
+      
+      const saved = localStorage.getItem(`history_${authData.username}`)
       if (saved) setHistory(JSON.parse(saved))
     })
   }, [router])
@@ -34,18 +65,27 @@ export default function Dashboard() {
     if (!topic.trim()) return
     setLoading(true)
     setError('')
-    setResult('')
+    setResult(null)
 
     try {
       const res = await fetch('/api/research', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic }),
+        body: JSON.stringify({ 
+          topic,
+          mode: researchMode,
+        }),
       })
       const data = await res.json()
       if (res.ok) {
-        setResult(data.result)
-        const newEntry = { topic, result: data.result, timestamp: new Date().toISOString() }
+        setResult(data)
+        const displayResult = data.summary || data.result || ''
+        const newEntry = { 
+          topic, 
+          result: displayResult, 
+          mode: data.mode || researchMode,
+          timestamp: new Date().toISOString() 
+        }
         const newHistory = [newEntry, ...history].slice(0, 10)
         setHistory(newHistory)
         if (user) localStorage.setItem(`history_${user.username}`, JSON.stringify(newHistory))
@@ -65,7 +105,8 @@ export default function Dashboard() {
   }
 
   const copyResult = () => {
-    navigator.clipboard.writeText(result)
+    const textToCopy = result?.summary || result?.result || ''
+    navigator.clipboard.writeText(textToCopy)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -170,6 +211,48 @@ export default function Dashboard() {
                     </button>
                   </div>
 
+                  {/* Research Mode Toggle */}
+                  <div className="mt-4 flex items-center gap-4">
+                    <span className="text-sm text-zinc-500">Mode:</span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setResearchMode('standard')}
+                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                          researchMode === 'standard'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                        }`}
+                      >
+                        Standard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResearchMode('multi-agent')}
+                        disabled={keyCount < 2}
+                        className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
+                          researchMode === 'multi-agent'
+                            ? 'bg-purple-600 text-white'
+                            : keyCount < 2
+                            ? 'bg-zinc-800 text-zinc-600 cursor-not-allowed'
+                            : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
+                        }`}
+                        title={keyCount < 2 ? 'Add more API keys in Settings to enable' : `Use ${keyCount} keys in parallel`}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                        </svg>
+                        Multi-Agent ({keyCount} keys)
+                      </button>
+                    </div>
+                  </div>
+
+                  {researchMode === 'multi-agent' && keyCount >= 2 && (
+                    <p className="mt-2 text-xs text-purple-400">
+                      ⚡ {keyCount} researchers will analyze your topic from different perspectives in parallel
+                    </p>
+                  )}
+
                   {loading && (
                     <div className="flex items-center gap-3 mt-4 text-emerald-400 text-sm">
                       <div className="flex gap-1">
@@ -177,7 +260,11 @@ export default function Dashboard() {
                         <div className="typing-dot" />
                         <div className="typing-dot" />
                       </div>
-                      <span>Researching and analyzing...</span>
+                      <span>
+                        {researchMode === 'multi-agent' 
+                          ? `Running ${keyCount} parallel researchers...` 
+                          : 'Researching and analyzing...'}
+                      </span>
                     </div>
                   )}
                 </form>
@@ -198,13 +285,19 @@ export default function Dashboard() {
                 <div className="card p-6 animate-in">
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                      <span className="text-sm font-medium text-emerald-400">Research Complete</span>
+                      <div className={`w-2 h-2 rounded-full ${result.mode === 'multi-agent' ? 'bg-purple-500' : 'bg-emerald-500'}`} />
+                      <span className={`text-sm font-medium ${result.mode === 'multi-agent' ? 'text-purple-400' : 'text-emerald-400'}`}>
+                        {result.mode === 'multi-agent' 
+                          ? `Multi-Agent Complete • ${result.keysUsed || keyCount} perspectives` 
+                          : 'Research Complete'}
+                      </span>
+                      {result.total_api_calls && (
+                        <span className="text-xs text-zinc-500 ml-2">
+                          ({result.total_api_calls} API calls)
+                        </span>
+                      )}
                     </div>
-                    <button
-                      onClick={copyResult}
-                      className="btn-secondary text-xs flex items-center gap-2"
-                    >
+                    <button onClick={copyResult} className="btn-secondary text-xs flex items-center gap-2">
                       {copied ? (
                         <>
                           <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -222,9 +315,36 @@ export default function Dashboard() {
                       )}
                     </button>
                   </div>
-                  <div className="text-zinc-300 text-[15px] leading-relaxed whitespace-pre-wrap">
-                    {result}
+
+                  {/* Summary/Result */}
+                  <div className="text-zinc-300 text-[15px] leading-relaxed whitespace-pre-wrap mb-4">
+                    {result.summary || result.result}
                   </div>
+
+                  {/* Perspectives (for multi-agent) */}
+                  {result.perspectives && result.perspectives.length > 0 && (
+                    <div className="border-t border-zinc-700/50 pt-4 mt-4">
+                      <h4 className="text-sm font-semibold text-zinc-400 mb-3">Detailed Perspectives</h4>
+                      <div className="space-y-3">
+                        {result.perspectives.map((p, idx) => (
+                          <details key={idx} className="group">
+                            <summary className={`flex items-center gap-2 cursor-pointer p-3 rounded-lg ${p.success ? 'bg-zinc-800/50 hover:bg-zinc-800' : 'bg-red-900/20'} transition-all`}>
+                              <span className="text-lg">{p.icon}</span>
+                              <span className={`text-sm font-medium ${p.success ? 'text-zinc-300' : 'text-red-400'}`}>
+                                {p.perspective}
+                              </span>
+                              <svg className="w-4 h-4 text-zinc-500 ml-auto group-open:rotate-180 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                              </svg>
+                            </summary>
+                            <div className="mt-2 p-3 bg-zinc-900/50 rounded-lg text-sm text-zinc-400 whitespace-pre-wrap">
+                              {p.result}
+                            </div>
+                          </details>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -247,12 +367,17 @@ export default function Dashboard() {
                     {history.slice(0, 5).map((item, idx) => (
                       <button
                         key={idx}
-                        onClick={() => { setTopic(item.topic); setResult(item.result) }}
+                        onClick={() => { setTopic(item.topic); setResult({ result: item.result, mode: item.mode }) }}
                         className="w-full text-left p-3 rounded-lg bg-zinc-900/50 hover:bg-zinc-800/50 border border-transparent hover:border-zinc-700 transition-all group"
                       >
-                        <p className="text-sm text-zinc-300 truncate group-hover:text-emerald-400 transition">
-                          {item.topic}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm text-zinc-300 truncate group-hover:text-emerald-400 transition flex-1">
+                            {item.topic}
+                          </p>
+                          {item.mode === 'multi-agent' && (
+                            <span className="text-xs text-purple-400">⚡</span>
+                          )}
+                        </div>
                         <p className="text-xs text-zinc-600 mt-1">
                           {new Date(item.timestamp).toLocaleDateString()}
                         </p>
@@ -275,8 +400,8 @@ export default function Dashboard() {
                     Ask about current events
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="text-emerald-500 mt-0.5">→</span>
-                    Request comparisons or analysis
+                    <span className="text-purple-500 mt-0.5">⚡</span>
+                    Multi-Agent for comprehensive research
                   </li>
                 </ul>
               </div>
@@ -297,8 +422,8 @@ export default function Dashboard() {
                     <span className="text-zinc-400">Gemini 2.0</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Search</span>
-                    <span className="text-zinc-400">SerperDev</span>
+                    <span>API Keys</span>
+                    <span className={keyCount > 1 ? 'text-purple-400' : 'text-zinc-400'}>{keyCount} configured</span>
                   </div>
                 </div>
               </div>

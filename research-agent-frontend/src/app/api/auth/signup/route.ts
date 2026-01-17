@@ -37,13 +37,32 @@ export async function POST(request: Request) {
     // Hash password
     const passwordHash = await bcrypt.hash(password, 12)
 
-    // Create user
+    // Create user with new apiKeys array format
     await userRef.set({
       username: username.toLowerCase(),
       email: email.toLowerCase(),
       passwordHash,
-      geminiApiKey,
-      serperApiKey,
+      // New multi-key format
+      apiKeys: [{
+        id: `key_${Date.now()}`,
+        label: 'Primary',
+        geminiApiKey,
+        serperApiKey,
+        usageCount: 0,
+        lastUsed: null,
+        createdAt: new Date(),
+      }],
+      // Stats tracking
+      stats: {
+        totalApiCalls: 0,
+        totalResearches: 0,
+        standardResearches: 0,
+        multiAgentResearches: 0,
+      },
+      // Preferences
+      preferences: {
+        defaultMode: 'standard',
+      },
       createdAt: new Date(),
     })
 
