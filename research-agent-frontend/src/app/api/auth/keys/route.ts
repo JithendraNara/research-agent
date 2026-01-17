@@ -27,9 +27,35 @@ export async function GET() {
     }
 
     const userData = userDoc.data()!
+    const userRef = db.collection('users').doc(username)
     
-    // Return keys with masked values
-    const apiKeys = userData.apiKeys || []
+    // Migration: convert old single-key format to new array format
+    let apiKeys = userData.apiKeys || []
+    
+    if (apiKeys.length === 0 && userData.geminiApiKey && userData.serperApiKey) {
+      // User has old format, migrate to new format
+      const migratedKey = {
+        id: `key_${Date.now()}`,
+        label: 'Primary',
+        geminiApiKey: userData.geminiApiKey,
+        serperApiKey: userData.serperApiKey,
+        usageCount: userData.researchCount || 0,
+        lastUsed: userData.lastResearch || null,
+        createdAt: userData.createdAt || new Date(),
+      }
+      apiKeys = [migratedKey]
+      
+      // Update user document with new format
+      await userRef.update({
+        apiKeys,
+        stats: {
+          totalApiCalls: (userData.researchCount || 0) * 7, // Estimate
+          totalResearches: userData.researchCount || 0,
+          standardResearches: userData.researchCount || 0,
+          multiAgentResearches: 0,
+        },
+      })
+    }
     const maskedKeys = apiKeys.map((key: any, index: number) => ({
       id: key.id || `key_${index}`,
       label: key.label || `API Key ${index + 1}`,
