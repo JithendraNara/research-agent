@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+venv/
+__pycache__/
+*.pyc
+
+# Environment variables (NEVER commit these!)
+.env
+.env.local
+.env.production
+.env*.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+*.egg-info/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local scripts with sensitive data
+scripts/create-admin.js
+scripts/check-users.js
+
+# Google Cloud
+.gcloud/
+application_default_credentials.json
+
+# Misc
+*.pem
+*.key
+.vercel
