@@ -12,7 +12,8 @@ steps:
     args: ['push', 'gcr.io/$PROJECT_ID/research-agent-ui:$COMMIT_SHA']
 
   # Deploy container image to Cloud Run
-  # Note: JWT_SECRET must be set manually in Cloud Run console for security
+  # SECURITY NOTE: JWT_SECRET is already set in Cloud Run (managed separately)
+  # This deployment preserves existing env vars and only updates the container image
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -30,13 +31,8 @@ steps:
       - '1Gi'
       - '--timeout'
       - '60'
-      - '--set-env-vars'
-      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=https://research-agent-950187173455.us-central1.run.app'
       - '--update-env-vars'
-      - '^##^JWT_SECRET=${_JWT_SECRET}'
-
-substitutions:
-  _JWT_SECRET: ''  # Set via Cloud Build trigger or Secret Manager
+      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=https://research-agent-950187173455.us-central1.run.app'
 
 images:
   - 'gcr.io/$PROJECT_ID/research-agent-ui:$COMMIT_SHA'
