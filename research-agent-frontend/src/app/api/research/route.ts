@@ -5,7 +5,7 @@ import { getFirebaseAdmin } from '@/lib/firebase-admin'
 import { FieldValue } from 'firebase-admin/firestore'
 
 const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
-const RESEARCH_API_URL = process.env.RESEARCH_API_URL || 'https://research-agent-950187173455.us-central1.run.app'
+const RESEARCH_API_URL = process.env.RESEARCH_API_URL || 'http://localhost:8080'  // Set RESEARCH_API_URL env var in production
 
 export async function POST(request: Request) {
   try {

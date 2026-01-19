@@ -14,13 +14,13 @@ function getFirebaseAdmin() {
       const serviceAccount = JSON.parse(serviceAccountJson)
       app = initializeApp({
         credential: cert(serviceAccount),
-        projectId: process.env.GOOGLE_CLOUD_PROJECT || 'agent-portfolio',
+        projectId: process.env.GOOGLE_CLOUD_PROJECT,
       })
     } else {
       // Cloud Run - use Application Default Credentials
       app = initializeApp({
         credential: applicationDefault(),
-        projectId: process.env.GOOGLE_CLOUD_PROJECT || 'agent-portfolio',
+        projectId: process.env.GOOGLE_CLOUD_PROJECT,
       })
     }
   } else {

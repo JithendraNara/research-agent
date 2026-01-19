@@ -32,7 +32,10 @@ steps:
       - '--timeout'
       - '60'
       - '--update-env-vars'
-      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=https://research-agent-950187173455.us-central1.run.app'
+      - 'GOOGLE_CLOUD_PROJECT=$PROJECT_ID,RESEARCH_API_URL=${_BACKEND_URL}'
+
+substitutions:
+  _BACKEND_URL: ''  # Set in Cloud Build trigger configuration
 
 images:
   - 'gcr.io/$PROJECT_ID/research-agent-ui:$COMMIT_SHA'
