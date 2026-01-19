@@ -99,8 +99,22 @@ export async function POST(request: Request) {
 
     const { label, geminiApiKey, serperApiKey } = await request.json()
 
-    if (!geminiApiKey || !serperApiKey) {
-      return NextResponse.json({ error: 'Both Gemini and Serper API keys are required' }, { status: 400 })
+    if (!geminiApiKey) {
+      return NextResponse.json({ error: 'Gemini API key is required' }, { status: 400 })
+    }
+
+    // If no Serper key provided, reuse from primary key
+    let finalSerperKey = serperApiKey
+    if (!finalSerperKey) {
+      const existingKeys = userDoc.data()!.apiKeys || []
+      if (existingKeys.length > 0 && existingKeys[0].serperApiKey) {
+        finalSerperKey = existingKeys[0].serperApiKey
+      } else if (userDoc.data()!.serperApiKey) {
+        // Fallback to old format
+        finalSerperKey = userDoc.data()!.serperApiKey
+      } else {
+        return NextResponse.json({ error: 'Serper API key is required for your first key' }, { status: 400 })
+      }
     }
 
     const { db } = getFirebaseAdmin()
@@ -115,7 +129,7 @@ export async function POST(request: Request) {
       id: `key_${Date.now()}`,
       label: label || `API Key ${(userDoc.data()!.apiKeys?.length || 0) + 1}`,
       geminiApiKey,
-      serperApiKey,
+      serperApiKey: finalSerperKey,
       usageCount: 0,
       lastUsed: null,
       createdAt: new Date(),
@@ -132,7 +146,7 @@ export async function POST(request: Request) {
         id: newKey.id,
         label: newKey.label,
         geminiApiKey: maskApiKey(geminiApiKey),
-        serperApiKey: maskApiKey(serperApiKey),
+        serperApiKey: maskApiKey(finalSerperKey),
         usageCount: 0,
         lastUsed: null,
       },

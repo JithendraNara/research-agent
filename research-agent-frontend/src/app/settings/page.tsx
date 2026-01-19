@@ -436,10 +436,10 @@ export default function SettingsPage() {
                 <input type="text" value={newGeminiKey} onChange={(e) => setNewGeminiKey(e.target.value)} placeholder="AIzaSy..." required className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-lg text-white focus:outline-none focus:border-emerald-500" />
               </div>
               <div>
-                <label className="block text-sm text-zinc-400 mb-1">Serper API Key *</label>
-                <input type="text" value={newSerperKey} onChange={(e) => setNewSerperKey(e.target.value)} placeholder="Enter Serper key" required className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-lg text-white focus:outline-none focus:border-emerald-500" />
+                <label className="block text-sm text-zinc-400 mb-1">Serper API Key (optional)</label>
+                <input type="text" value={newSerperKey} onChange={(e) => setNewSerperKey(e.target.value)} placeholder="Leave empty to reuse primary Serper key" className="w-full px-4 py-3 bg-zinc-800 border border-zinc-700 rounded-lg text-white focus:outline-none focus:border-emerald-500" />
               </div>
-              <p className="text-xs text-zinc-500">💡 Tip: Use keys from different GCP projects to maximize quota.</p>
+              <p className="text-xs text-zinc-500">💡 Tip: Add Gemini keys from different GCP projects. Serper key can be reused (it's per account, not per project).</p>
               <div className="flex gap-3">
                 <button type="button" onClick={() => setShowAddKey(false)} className="flex-1 py-3 bg-zinc-700 hover:bg-zinc-600 text-white rounded-lg transition-all">Cancel</button>
                 <button type="submit" disabled={addingKey} className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-all disabled:opacity-50">
