@@ -103,26 +103,27 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Gemini API key is required' }, { status: 400 })
     }
 
-    // If no Serper key provided, reuse from primary key
-    let finalSerperKey = serperApiKey
-    if (!finalSerperKey) {
-      const existingKeys = userDoc.data()!.apiKeys || []
-      if (existingKeys.length > 0 && existingKeys[0].serperApiKey) {
-        finalSerperKey = existingKeys[0].serperApiKey
-      } else if (userDoc.data()!.serperApiKey) {
-        // Fallback to old format
-        finalSerperKey = userDoc.data()!.serperApiKey
-      } else {
-        return NextResponse.json({ error: 'Serper API key is required for your first key' }, { status: 400 })
-      }
-    }
-
     const { db } = getFirebaseAdmin()
     const userRef = db.collection('users').doc(username)
     const userDoc = await userRef.get()
 
     if (!userDoc.exists) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 })
+    }
+
+    // If no Serper key provided, reuse from primary key
+    let finalSerperKey = serperApiKey
+    if (!finalSerperKey) {
+      const userData = userDoc.data()!
+      const existingKeys = userData.apiKeys || []
+      if (existingKeys.length > 0 && existingKeys[0].serperApiKey) {
+        finalSerperKey = existingKeys[0].serperApiKey
+      } else if (userData.serperApiKey) {
+        // Fallback to old format
+        finalSerperKey = userData.serperApiKey
+      } else {
+        return NextResponse.json({ error: 'Serper API key is required for your first key' }, { status: 400 })
+      }
     }
 
     const newKey = {
