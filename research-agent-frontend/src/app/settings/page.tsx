@@ -90,8 +90,8 @@ export default function SettingsPage() {
 
   const handleAddKey = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newGeminiKey || !newSerperKey) {
-      setMessage({ type: 'error', text: 'Both API keys are required' })
+    if (!newGeminiKey) {
+      setMessage({ type: 'error', text: 'Gemini API key is required' })
       return
     }
 
@@ -103,7 +103,7 @@ export default function SettingsPage() {
         body: JSON.stringify({
           label: newKeyLabel || `API Key ${apiKeys.length + 1}`,
           geminiApiKey: newGeminiKey,
-          serperApiKey: newSerperKey,
+          serperApiKey: newSerperKey || '', // Empty string if not provided - backend will reuse primary
         }),
       })
 
