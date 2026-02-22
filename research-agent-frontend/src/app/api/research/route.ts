@@ -3,9 +3,7 @@ import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
 import { FieldValue } from 'firebase-admin/firestore'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
-const RESEARCH_API_URL = process.env.RESEARCH_API_URL || 'http://localhost:8080'  // Set RESEARCH_API_URL env var in production
+import { getJwtSecret, getResearchApiUrl } from '@/lib/utils'
 
 export async function POST(request: Request) {
   try {
@@ -17,6 +15,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
     const username = payload.username as string
 
@@ -57,6 +56,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No API keys configured' }, { status: 400 })
     }
 
+    const RESEARCH_API_URL = getResearchApiUrl()
     let response
     let apiCallsUsed = 0
     let keyUsageUpdates: { [key: string]: number } = {}

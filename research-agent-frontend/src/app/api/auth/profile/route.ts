@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server'
-import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import bcrypt from 'bcryptjs'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
+import { getJwtSecret, jwtVerify } from '@/lib/utils'
 
 // GET - Fetch user profile
 export async function GET() {
@@ -16,6 +14,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
     const username = payload.username as string
 
@@ -53,6 +52,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
     const username = payload.username as string
 

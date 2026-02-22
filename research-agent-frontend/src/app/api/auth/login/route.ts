@@ -3,8 +3,7 @@ import { SignJWT } from 'jose'
 import { cookies } from 'next/headers'
 import bcrypt from 'bcryptjs'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
+import { getJwtSecret } from '@/lib/utils'
 
 export async function POST(request: Request) {
   try {
@@ -33,6 +32,7 @@ export async function POST(request: Request) {
     await userDoc.ref.update({ lastLogin: new Date() })
 
     // Create JWT token
+    const JWT_SECRET = getJwtSecret()
     const token = await new SignJWT({ 
       username: userData.username,
       email: userData.email

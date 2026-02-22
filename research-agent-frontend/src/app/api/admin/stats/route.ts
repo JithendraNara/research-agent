@@ -1,10 +1,7 @@
 import { NextResponse } from 'next/server'
-import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
-const ADMIN_USERNAME = 'admin'
+import { getJwtSecret, isUserAdmin, jwtVerify } from '@/lib/utils'
 
 export async function GET() {
   try {
@@ -16,15 +13,19 @@ export async function GET() {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
+    const username = payload.username as string
+
+    // Check if user is admin using DB role
+    const { db } = getFirebaseAdmin()
+    const isAdmin = await isUserAdmin(username, db)
     
-    // Check if user is admin
-    if (payload.username !== ADMIN_USERNAME) {
+    if (!isAdmin) {
       return NextResponse.json({ error: 'Admin access required' }, { status: 403 })
     }
 
     // Get stats from Firestore
-    const { db } = getFirebaseAdmin()
     const usersSnapshot = await db.collection('users').get()
 
     let totalUsers = 0

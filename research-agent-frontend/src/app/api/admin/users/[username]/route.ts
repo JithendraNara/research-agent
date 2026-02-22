@@ -1,10 +1,7 @@
 import { NextResponse } from 'next/server'
-import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
-const ADMIN_USERNAME = 'admin'
+import { getJwtSecret, getAdminUsername, isUserAdmin, jwtVerify } from '@/lib/utils'
 
 export async function DELETE(
   request: Request,
@@ -21,20 +18,25 @@ export async function DELETE(
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
+    const currentUsername = payload.username as string
+
+    // Check if user is admin using DB role
+    const { db } = getFirebaseAdmin()
+    const isAdmin = await isUserAdmin(currentUsername, db)
+    const adminUsername = getAdminUsername()
     
-    // Check if user is admin
-    if (payload.username !== ADMIN_USERNAME) {
+    if (!isAdmin) {
       return NextResponse.json({ error: 'Admin access required' }, { status: 403 })
     }
 
     // Prevent admin from deleting themselves
-    if (username === ADMIN_USERNAME) {
+    if (username === adminUsername) {
       return NextResponse.json({ error: 'Cannot delete admin account' }, { status: 400 })
     }
 
     // Delete user from Firestore
-    const { db } = getFirebaseAdmin()
     const userRef = db.collection('users').doc(username)
     const userDoc = await userRef.get()
 
@@ -66,15 +68,19 @@ export async function GET(
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
+    const currentUsername = payload.username as string
+
+    // Check if user is admin using DB role
+    const { db } = getFirebaseAdmin()
+    const isAdmin = await isUserAdmin(currentUsername, db)
     
-    // Check if user is admin
-    if (payload.username !== ADMIN_USERNAME) {
+    if (!isAdmin) {
       return NextResponse.json({ error: 'Admin access required' }, { status: 403 })
     }
 
     // Get user from Firestore
-    const { db } = getFirebaseAdmin()
     const userDoc = await db.collection('users').doc(username).get()
 
     if (!userDoc.exists) {

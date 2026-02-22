@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server'
-import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
+import { getJwtSecret, jwtVerify } from '@/lib/utils'
 
 export async function GET() {
   try {
@@ -13,6 +11,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
+    const JWT_SECRET = getJwtSecret()
     const { payload } = await jwtVerify(token, JWT_SECRET)
     return NextResponse.json({ 
       authenticated: true,
