@@ -41,4 +41,10 @@ async function isUserAdmin(username: string, db: FirebaseFirestore.Firestore): P
   }
 }
 
-export { getJwtSecret, getResearchApiUrl, getAdminUsername, isUserAdmin, jwtVerify, SignJWT }
+// Helper function to mask API keys for display
+function maskApiKey(key: string): string {
+  if (!key || key.length < 8) return '••••••••'
+  return key.substring(0, 4) + '••••••••' + key.substring(key.length - 4)
+}
+
+export { getJwtSecret, getResearchApiUrl, getAdminUsername, isUserAdmin, jwtVerify, SignJWT, maskApiKey }
