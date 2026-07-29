@@ -36,7 +36,7 @@ export default function AdminDashboard() {
       const authRes = await fetch('/api/auth/check')
       if (!authRes.ok) { router.push('/'); return }
       const authData = await authRes.json()
-      if (authData.username !== 'admin') { router.push('/dashboard'); return }
+      if (authData.isAdmin !== true) { router.push('/dashboard'); return }
 
       const [usersRes, statsRes] = await Promise.all([
         fetch('/api/admin/users'),

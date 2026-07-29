@@ -18,15 +18,6 @@ function getResearchApiUrl(): string {
   return url
 }
 
-// Get admin username from environment or use DB role check
-function getAdminUsername(): string {
-  const adminUsername = process.env.ADMIN_USERNAME
-  if (!adminUsername) {
-    throw new Error('ADMIN_USERNAME environment variable is required but not set')
-  }
-  return adminUsername
-}
-
 // Helper to check if user is admin (uses DB role)
 async function isUserAdmin(username: string, db: FirebaseFirestore.Firestore): Promise<boolean> {
   try {
@@ -47,4 +38,4 @@ function maskApiKey(key: string): string {
   return key.substring(0, 4) + '••••••••' + key.substring(key.length - 4)
 }
 
-export { getJwtSecret, getResearchApiUrl, getAdminUsername, isUserAdmin, jwtVerify, SignJWT, maskApiKey }
+export { getJwtSecret, getResearchApiUrl, isUserAdmin, jwtVerify, SignJWT, maskApiKey }

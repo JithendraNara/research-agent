@@ -13,7 +13,8 @@ steps:
 
   # Deploy container image to Cloud Run
   # SECURITY NOTE: JWT_SECRET is already set in Cloud Run (managed separately)
-  # This deployment preserves existing env vars and only updates the container image
+  # This deployment preserves existing env vars and only updates the container image.
+  # Admin role is enforced via the `isAdmin` Firestore flag (DB role check), not an env var.
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:

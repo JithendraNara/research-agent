@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-import { getJwtSecret, getAdminUsername, isUserAdmin, jwtVerify } from '@/lib/utils'
+import { getJwtSecret, isUserAdmin, jwtVerify } from '@/lib/utils'
 
 export async function GET() {
   try {

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-import { getJwtSecret, getAdminUsername, isUserAdmin, jwtVerify } from '@/lib/utils'
+import { getJwtSecret, isUserAdmin, jwtVerify } from '@/lib/utils'
 
 export async function DELETE(
   request: Request,
@@ -22,17 +22,20 @@ export async function DELETE(
     const { payload } = await jwtVerify(token, JWT_SECRET)
     const currentUsername = payload.username as string
 
-    // Check if user is admin using DB role
+    // Check if current user is admin using DB role
     const { db } = getFirebaseAdmin()
     const isAdmin = await isUserAdmin(currentUsername, db)
-    const adminUsername = getAdminUsername()
-    
+
     if (!isAdmin) {
       return NextResponse.json({ error: 'Admin access required' }, { status: 403 })
     }
 
-    // Prevent admin from deleting themselves
-    if (username === adminUsername) {
+    // Prevent admin self-deletion via DB role check (works regardless of username)
+    if (currentUsername === username) {
+      return NextResponse.json({ error: 'Cannot delete your own account' }, { status: 400 })
+    }
+    const targetIsAdmin = await isUserAdmin(username, db)
+    if (targetIsAdmin) {
       return NextResponse.json({ error: 'Cannot delete admin account' }, { status: 400 })
     }
 
