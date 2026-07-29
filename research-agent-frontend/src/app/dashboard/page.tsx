@@ -48,10 +48,10 @@ export default function Dashboard() {
       const authData = await authRes.json()
       const keysData = keysRes.ok ? await keysRes.json() : { keyCount: 1 }
       
-      setUser({ 
-        username: authData.username, 
-        email: authData.email, 
-        isAdmin: authData.username === 'admin' 
+      setUser({
+        username: authData.username,
+        email: authData.email,
+        isAdmin: authData.isAdmin === true,
       })
       setKeyCount(keysData.keyCount || 1)
       

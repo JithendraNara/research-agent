@@ -1,10 +1,8 @@
 import { NextResponse } from 'next/server'
-import { SignJWT } from 'jose'
 import { cookies } from 'next/headers'
 import bcrypt from 'bcryptjs'
 import { getFirebaseAdmin } from '@/lib/firebase-admin'
-
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'your-secret-key-min-32-chars-long!')
+import { getJwtSecret, SignJWT } from '@/lib/utils'
 
 export async function POST(request: Request) {
   try {
@@ -42,6 +40,7 @@ export async function POST(request: Request) {
       username: username.toLowerCase(),
       email: email.toLowerCase(),
       passwordHash,
+      isAdmin: false, // Explicitly set default role
       // New multi-key format
       apiKeys: [{
         id: `key_${Date.now()}`,
@@ -67,6 +66,7 @@ export async function POST(request: Request) {
     })
 
     // Create JWT token
+    const JWT_SECRET = getJwtSecret()
     const token = await new SignJWT({ 
       username: username.toLowerCase(),
       email: email.toLowerCase()
