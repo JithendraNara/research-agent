@@ -6,13 +6,31 @@ import { getJwtSecret, getResearchApiUrl } from '@/lib/utils'
 
 // ---------- shared types ----------
 
+type ResearchMode = 'standard' | 'multi-agent'
+
 type ResearchResult = {
   data: any
   keyUsageUpdates: { [key: string]: number }
   apiCallsUsed: number
 }
 
-type ResearchError = { status: number; message: string }
+// All values that flow through the research pipeline after the request is
+// parsed. Bundling them here keeps helper signatures short and self-describing.
+type ResearchContext = {
+  topic: string
+  apiKeys: any[]
+  apiUrl: string
+  userRef: FirebaseFirestore.DocumentReference
+  userData: any
+  mode: ResearchMode
+}
+
+// Inputs to the stats update step. Kept separate from ResearchContext so the
+// computed result can be passed independently.
+type ResearchStatsUpdate = {
+  totalApiCalls: number
+  keyUsageUpdates: { [key: string]: number }
+}
 
 class ResearchHttpError extends Error {
   status: number
@@ -23,6 +41,7 @@ class ResearchHttpError extends Error {
 }
 
 const STANDARD_API_CALLS = 7
+const MULTI_AGENT_OVERHEAD_CALLS = 2
 
 // ---------- key loading ----------
 
@@ -69,20 +88,31 @@ async function readErrorDetail(response: Response, fallback: string): Promise<st
   return errorData.detail || fallback
 }
 
+// ---------- key usage aggregation ----------
+
+// Build a {label -> calls} map when the backend didn't report per-key usage.
+function estimateKeyUsage(
+  apiKeys: any[],
+  totalCalls: number,
+): { [key: string]: number } {
+  const callsPerKey = Math.ceil(totalCalls / apiKeys.length)
+  const updates: { [key: string]: number } = {}
+  for (const key of apiKeys) {
+    updates[keyLabel(key)] = callsPerKey
+  }
+  return updates
+}
+
 // ---------- mode handlers ----------
 
-async function runMultiAgentResearch(
-  topic: string,
-  apiKeys: any[],
-  researchApiUrl: string,
-): Promise<ResearchResult> {
-  const payload = apiKeys.map((key) => ({
+async function runMultiAgentResearch(ctx: ResearchContext): Promise<ResearchResult> {
+  const payload = ctx.apiKeys.map((key) => ({
     gemini_api_key: key.geminiApiKey,
     serper_api_key: key.serperApiKey,
     label: keyLabel(key),
   }))
-  const response = await callResearchBackend(`${researchApiUrl}/research/multi-agent`, {
-    topic,
+  const response = await callResearchBackend(`${ctx.apiUrl}/research/multi-agent`, {
+    topic: ctx.topic,
     api_keys: payload,
   })
   if (!response.ok) {
@@ -90,42 +120,28 @@ async function runMultiAgentResearch(
     throw new ResearchHttpError(response.status, message)
   }
   const data = await response.json()
-  const apiCallsUsed = data.total_api_calls || apiKeys.length * 5 + 2
-  let keyUsageUpdates: { [key: string]: number } = data.key_usage || {}
-  if (Object.keys(keyUsageUpdates).length === 0) {
-    const callsPerKey = Math.ceil(apiCallsUsed / apiKeys.length)
-    keyUsageUpdates = {}
-    for (const key of apiKeys) {
-      keyUsageUpdates[keyLabel(key)] = callsPerKey
-    }
-  }
+  const apiCallsUsed =
+    data.total_api_calls || ctx.apiKeys.length * 5 + MULTI_AGENT_OVERHEAD_CALLS
+  const reported = data.key_usage as { [key: string]: number } | undefined
+  const keyUsageUpdates =
+    reported && Object.keys(reported).length > 0
+      ? reported
+      : estimateKeyUsage(ctx.apiKeys, apiCallsUsed)
   return { data, keyUsageUpdates, apiCallsUsed }
 }
 
-async function runStandardResearch(
-  topic: string,
-  apiKeys: any[],
-  researchApiUrl: string,
-): Promise<ResearchResult> {
-  const primaryKey = apiKeys[0]
-  let response = await callResearchBackend(`${researchApiUrl}/research`, {
-    topic,
-    gemini_api_key: primaryKey.geminiApiKey,
-    serper_api_key: primaryKey.serperApiKey,
-  })
-  let apiCallsUsed = 0
+async function runStandardResearch(ctx: ResearchContext): Promise<ResearchResult> {
+  const primaryKey = ctx.apiKeys[0]
   const keyUsageUpdates: { [key: string]: number } = {}
+  let apiCallsUsed = 0
+  let response = await postStandardRequest(ctx, primaryKey)
 
   if (response.ok) {
     apiCallsUsed = STANDARD_API_CALLS
     keyUsageUpdates[keyLabel(primaryKey)] = STANDARD_API_CALLS
-  } else if (apiKeys.length > 1) {
-    const fallbackKey = apiKeys[1]
-    response = await callResearchBackend(`${researchApiUrl}/research`, {
-      topic,
-      gemini_api_key: fallbackKey.geminiApiKey,
-      serper_api_key: fallbackKey.serperApiKey,
-    })
+  } else if (ctx.apiKeys.length > 1) {
+    const fallbackKey = ctx.apiKeys[1]
+    response = await postStandardRequest(ctx, fallbackKey)
     if (response.ok) {
       apiCallsUsed = STANDARD_API_CALLS
       keyUsageUpdates[keyLabel(fallbackKey)] = STANDARD_API_CALLS
@@ -139,47 +155,64 @@ async function runStandardResearch(
   return { data: await response.json(), keyUsageUpdates, apiCallsUsed }
 }
 
+function postStandardRequest(
+  ctx: ResearchContext,
+  key: any,
+): Promise<Response> {
+  return callResearchBackend(`${ctx.apiUrl}/research`, {
+    topic: ctx.topic,
+    gemini_api_key: key.geminiApiKey,
+    serper_api_key: key.serperApiKey,
+  })
+}
+
 // ---------- stats ----------
 
-async function updateUserStats(
-  userRef: FirebaseFirestore.DocumentReference,
-  userData: any,
+function applyKeyUsage(
   apiKeys: any[],
   keyUsageUpdates: { [key: string]: number },
+): any[] {
+  return apiKeys.map((key) => {
+    const label = keyLabel(key)
+    const additionalCalls = keyUsageUpdates[label] || 0
+    return {
+      ...key,
+      usageCount: (key.usageCount || 0) + additionalCalls,
+      lastUsed: additionalCalls > 0 ? new Date() : key.lastUsed,
+    }
+  })
+}
+
+function computeUpdatedStats(
+  currentStats: any,
   totalApiCalls: number,
-  mode: 'standard' | 'multi-agent',
+  mode: ResearchMode,
+): any {
+  return {
+    totalApiCalls: (currentStats.totalApiCalls || 0) + totalApiCalls,
+    totalResearches: (currentStats.totalResearches || 0) + 1,
+    standardResearches:
+      (currentStats.standardResearches || 0) + (mode === 'standard' ? 1 : 0),
+    multiAgentResearches:
+      (currentStats.multiAgentResearches || 0) + (mode === 'multi-agent' ? 1 : 0),
+    lastResearch: new Date(),
+  }
+}
+
+async function updateUserStats(
+  ctx: ResearchContext,
+  update: ResearchStatsUpdate,
 ): Promise<void> {
   try {
-    const updatedKeys = apiKeys.map((key) => {
-      const label = keyLabel(key)
-      const additionalCalls = keyUsageUpdates[label] || 0
-      return {
-        ...key,
-        usageCount: (key.usageCount || 0) + additionalCalls,
-        lastUsed: additionalCalls > 0 ? new Date() : key.lastUsed,
-      }
-    })
-
-    const currentStats = userData.stats || {
+    const currentStats = ctx.userData.stats || {
       totalApiCalls: 0,
       totalResearches: 0,
       standardResearches: 0,
       multiAgentResearches: 0,
     }
-
-    const updatedStats = {
-      totalApiCalls: (currentStats.totalApiCalls || 0) + totalApiCalls,
-      totalResearches: (currentStats.totalResearches || 0) + 1,
-      standardResearches:
-        (currentStats.standardResearches || 0) + (mode === 'standard' ? 1 : 0),
-      multiAgentResearches:
-        (currentStats.multiAgentResearches || 0) + (mode === 'multi-agent' ? 1 : 0),
-      lastResearch: new Date(),
-    }
-
-    await userRef.update({
-      apiKeys: updatedKeys,
-      stats: updatedStats,
+    await ctx.userRef.update({
+      apiKeys: applyKeyUsage(ctx.apiKeys, update.keyUsageUpdates),
+      stats: computeUpdatedStats(currentStats, update.totalApiCalls, ctx.mode),
     })
   } catch (error) {
     // Non-critical; never fail the user-visible request.
@@ -191,42 +224,27 @@ async function updateUserStats(
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies()
-    const token = cookieStore.get('auth_token')?.value
-    if (!token) {
-      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
-    }
-    const JWT_SECRET = getJwtSecret()
-    const { payload } = await jwtVerify(token, JWT_SECRET)
-    const username = payload.username as string
+    const ctx = await loadResearchContext(request)
+    if ('response' in ctx) return ctx.response
 
-    const { db } = getFirebaseAdmin()
-    const userRef = db.collection('users').doc(username)
-    const userDoc = await userRef.get()
-    if (!userDoc.exists) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 })
-    }
-    const userData = userDoc.data()!
-
-    const { topic, mode = 'standard' } = await request.json()
-    if (!topic || typeof topic !== 'string') {
-      return NextResponse.json({ error: 'Topic is required' }, { status: 400 })
-    }
-
-    const apiKeys = await loadUserApiKeys(userRef, userData)
+    const apiKeys = await loadUserApiKeys(ctx.userRef, ctx.userData)
     if (apiKeys.length === 0) {
       return NextResponse.json({ error: 'No API keys configured' }, { status: 400 })
     }
 
-    const isMultiAgent = mode === 'multi-agent' && apiKeys.length > 1
-    const researchUrl = getResearchApiUrl()
-    const runner = isMultiAgent
-      ? () => runMultiAgentResearch(topic, apiKeys, researchUrl)
-      : () => runStandardResearch(topic, apiKeys, researchUrl)
+    const fullCtx: ResearchContext = {
+      ...ctx,
+      apiKeys,
+      apiUrl: getResearchApiUrl(),
+      mode: ctx.mode === 'multi-agent' && apiKeys.length > 1 ? 'multi-agent' : 'standard',
+    }
 
     let result: ResearchResult
     try {
-      result = await runner()
+      result =
+        fullCtx.mode === 'multi-agent'
+          ? await runMultiAgentResearch(fullCtx)
+          : await runStandardResearch(fullCtx)
     } catch (err) {
       if (err instanceof ResearchHttpError) {
         return NextResponse.json({ error: err.message }, { status: err.status })
@@ -234,22 +252,58 @@ export async function POST(request: Request) {
       throw err
     }
 
-    await updateUserStats(
-      userRef,
-      userData,
-      apiKeys,
-      result.keyUsageUpdates,
-      result.apiCallsUsed,
-      isMultiAgent ? 'multi-agent' : 'standard',
-    )
+    await updateUserStats(fullCtx, {
+      totalApiCalls: result.apiCallsUsed,
+      keyUsageUpdates: result.keyUsageUpdates,
+    })
 
     return NextResponse.json({
       ...result.data,
-      mode: isMultiAgent ? 'multi-agent' : 'standard',
-      keysUsed: isMultiAgent ? apiKeys.length : 1,
+      mode: fullCtx.mode,
+      keysUsed: fullCtx.mode === 'multi-agent' ? fullCtx.apiKeys.length : 1,
     })
   } catch (error) {
     console.error('Research error:', error)
     return NextResponse.json({ error: 'Research failed' }, { status: 500 })
+  }
+}
+
+// Verify auth, parse the request body, and fetch the user document.
+// Returns a discriminated union: either a partial ResearchContext (the fields
+// parsed from the request) or an error response ready to return.
+async function loadResearchContext(
+  request: Request,
+): Promise<
+  | (Pick<ResearchContext, 'topic' | 'userRef' | 'userData' | 'mode'> & {
+      response?: never
+    })
+  | { response: NextResponse }
+> {
+  const cookieStore = await cookies()
+  const token = cookieStore.get('auth_token')?.value
+  if (!token) {
+    return { response: NextResponse.json({ error: 'Not authenticated' }, { status: 401 }) }
+  }
+  const JWT_SECRET = getJwtSecret()
+  const { payload } = await jwtVerify(token, JWT_SECRET)
+  const username = payload.username as string
+
+  const { db } = getFirebaseAdmin()
+  const userRef = db.collection('users').doc(username)
+  const userDoc = await userRef.get()
+  if (!userDoc.exists) {
+    return { response: NextResponse.json({ error: 'User not found' }, { status: 404 }) }
+  }
+
+  const { topic, mode = 'standard' } = await request.json()
+  if (!topic || typeof topic !== 'string') {
+    return { response: NextResponse.json({ error: 'Topic is required' }, { status: 400 }) }
+  }
+
+  return {
+    topic,
+    userRef,
+    userData: userDoc.data()!,
+    mode: mode === 'multi-agent' ? 'multi-agent' : 'standard',
   }
 }

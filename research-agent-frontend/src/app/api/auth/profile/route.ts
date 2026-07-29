@@ -16,6 +16,15 @@ function err<T = never>(response: NextResponse): Result<T> {
   return { ok: false, response }
 }
 
+// The minimum shared state every update helper needs: who the user is and
+// which document we're writing to. Bundling it removes a parameter from each
+// helper and makes call sites read like English.
+type ProfileUpdateContext = {
+  userData: any
+  userRef: FirebaseFirestore.DocumentReference
+  username: string
+}
+
 // Read and verify the auth cookie; returns the username on success.
 async function readAuthenticatedUsername(): Promise<Result<string>> {
   const cookieStore = await cookies()
@@ -28,17 +37,18 @@ async function readAuthenticatedUsername(): Promise<Result<string>> {
   return ok(payload.username as string)
 }
 
-// Load the Firestore user document for the given username.
-async function loadUserDoc(
+// Load the Firestore user document for the given username and bundle it with
+// the document reference so downstream helpers don't need to refetch.
+async function loadProfileContext(
   username: string,
-): Promise<Result<{ userData: any; userRef: FirebaseFirestore.DocumentReference }>> {
+): Promise<Result<ProfileUpdateContext>> {
   const { db } = getFirebaseAdmin()
   const userRef = db.collection('users').doc(username)
   const userDoc = await userRef.get()
   if (!userDoc.exists) {
     return err(NextResponse.json({ error: 'User not found' }, { status: 404 }))
   }
-  return ok({ userData: userDoc.data()!, userRef })
+  return ok({ userData: userDoc.data()!, userRef, username })
 }
 
 // Resolve the effective gemini / serper API key pair from either the new
@@ -60,19 +70,18 @@ function resolveApiKeysForRead(userData: any): { geminiApiKey: string; serperApi
 // Validate and queue an email change. Returns a conflict response if the new
 // email is already in use by another account.
 async function queueEmailUpdate(
+  ctx: ProfileUpdateContext,
   updates: Record<string, any>,
   body: any,
-  userData: any,
-  username: string,
 ): Promise<Result<void>> {
-  const { email } = body
-  if (!email || email === userData.email) return ok(undefined)
+  const email = body.email
+  if (!email || email === ctx.userData.email) return ok(undefined)
   const { db } = getFirebaseAdmin()
   const emailQuery = await db
     .collection('users')
     .where('email', '==', email.toLowerCase())
     .get()
-  const taken = emailQuery.docs.some((doc) => doc.id !== username)
+  const taken = emailQuery.docs.some((doc) => doc.id !== ctx.username)
   if (taken) {
     return err(NextResponse.json({ error: 'Email already in use' }, { status: 409 }))
   }
@@ -80,53 +89,78 @@ async function queueEmailUpdate(
   return ok(undefined)
 }
 
-// Build the updated apiKeys array. Migrates legacy single-key data into the
-// new array format when needed. Caller is responsible for only calling this
-// when at least one new key value was supplied.
+// Extract the fresh (non-masked) API key values from the request body.
+// Returns undefined for any field that wasn't supplied or that came back as a
+// masked placeholder.
+function extractNewApiKeys(body: any): {
+  geminiApiKey: string | undefined
+  serperApiKey: string | undefined
+} {
+  const MASK = '••••'
+  const isFresh = (value: unknown): value is string =>
+    typeof value === 'string' && !value.includes(MASK)
+  return {
+    geminiApiKey: isFresh(body.geminiApiKey) ? body.geminiApiKey : undefined,
+    serperApiKey: isFresh(body.serperApiKey) ? body.serperApiKey : undefined,
+  }
+}
+
+// Build the updated apiKeys array when at least one new key value was
+// supplied. Returns the new array (caller is responsible for assigning it
+// into updates). Migrates legacy single-key data into the new array format
+// when needed.
 function buildUpdatedApiKeys(
-  userData: any,
+  ctx: ProfileUpdateContext,
   newGeminiKey: string | undefined,
   newSerperKey: string | undefined,
 ): any[] {
-  const existing = userData.apiKeys || []
-  const geminiValue = newGeminiKey || ''
-  const serperValue = newSerperKey || ''
-
+  const existing = ctx.userData.apiKeys || []
   if (existing.length > 0) {
-    const updated = [...existing]
-    const head = { ...updated[0] }
-    if (newGeminiKey) head.geminiApiKey = geminiValue
-    if (newSerperKey) head.serperApiKey = serperValue
-    updated[0] = head
-    return updated
+    return updateHeadApiKey(existing, newGeminiKey, newSerperKey)
   }
+  return [migrateLegacyApiKey(ctx.userData, newGeminiKey, newSerperKey)]
+}
 
+function updateHeadApiKey(
+  existing: any[],
+  newGeminiKey: string | undefined,
+  newSerperKey: string | undefined,
+): any[] {
+  const updated = [...existing]
+  const head = { ...updated[0] }
+  if (newGeminiKey) head.geminiApiKey = newGeminiKey
+  if (newSerperKey) head.serperApiKey = newSerperKey
+  updated[0] = head
+  return updated
+}
+
+function migrateLegacyApiKey(
+  userData: any,
+  newGeminiKey: string | undefined,
+  newSerperKey: string | undefined,
+): any {
   // Legacy migration: preserve any existing single-key values that the user
   // is not overwriting in this request.
-  return [
-    {
-      id: `key_${Date.now()}`,
-      label: 'Primary',
-      geminiApiKey: newGeminiKey ? geminiValue : userData.geminiApiKey || '',
-      serperApiKey: newSerperKey ? serperValue : userData.serperApiKey || '',
-      usageCount: userData.researchCount || 0,
-      lastUsed: userData.lastResearch || null,
-      createdAt: userData.createdAt || new Date(),
-    },
-  ]
+  return {
+    id: `key_${Date.now()}`,
+    label: 'Primary',
+    geminiApiKey: newGeminiKey ? newGeminiKey : userData.geminiApiKey || '',
+    serperApiKey: newSerperKey ? newSerperKey : userData.serperApiKey || '',
+    usageCount: userData.researchCount || 0,
+    lastUsed: userData.lastResearch || null,
+    createdAt: userData.createdAt || new Date(),
+  }
 }
 
 // Queue an API key update when the request supplied fresh (non-masked) keys.
 function queueApiKeyUpdate(
+  ctx: ProfileUpdateContext,
   updates: Record<string, any>,
   body: any,
-  userData: any,
 ): void {
-  const { geminiApiKey, serperApiKey } = body
-  const newGeminiKey = geminiApiKey && !geminiApiKey.includes('••••') ? geminiApiKey : undefined
-  const newSerperKey = serperApiKey && !serperApiKey.includes('••••') ? serperApiKey : undefined
-  if (!newGeminiKey && !newSerperKey) return
-  updates.apiKeys = buildUpdatedApiKeys(userData, newGeminiKey, newSerperKey)
+  const { geminiApiKey, serperApiKey } = extractNewApiKeys(body)
+  if (!geminiApiKey && !serperApiKey) return
+  updates.apiKeys = buildUpdatedApiKeys(ctx, geminiApiKey, serperApiKey)
 }
 
 // Validate the password change and queue the new hash.
@@ -186,7 +220,7 @@ export async function GET() {
   try {
     const auth = await readAuthenticatedUsername()
     if (!auth.ok) return auth.response
-    const loaded = await loadUserDoc(auth.value)
+    const loaded = await loadProfileContext(auth.value)
     if (!loaded.ok) return loaded.response
     const { userData } = loaded.value
     const { geminiApiKey, serperApiKey } = resolveApiKeysForRead(userData)
@@ -209,19 +243,19 @@ export async function PUT(request: Request) {
   try {
     const auth = await readAuthenticatedUsername()
     if (!auth.ok) return auth.response
-    const loaded = await loadUserDoc(auth.value)
+    const loaded = await loadProfileContext(auth.value)
     if (!loaded.ok) return loaded.response
-    const { userData, userRef } = loaded.value
+    const ctx = loaded.value
     const body = await request.json()
     const updates: Record<string, any> = {}
 
-    const emailResult = await queueEmailUpdate(updates, body, userData, auth.value)
+    const emailResult = await queueEmailUpdate(ctx, updates, body)
     if (!emailResult.ok) return emailResult.response
-    queueApiKeyUpdate(updates, body, userData)
-    const passwordResult = await queuePasswordUpdate(updates, body, userData)
+    queueApiKeyUpdate(ctx, updates, body)
+    const passwordResult = await queuePasswordUpdate(updates, body, ctx.userData)
     if (!passwordResult.ok) return passwordResult.response
 
-    return applyUpdates(userRef, updates)
+    return applyUpdates(ctx.userRef, updates)
   } catch (error) {
     console.error('Profile update error:', error)
     return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 })
